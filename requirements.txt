@@ -1,0 +1,8 @@
+# VIRA (Virtual Investing Researcher Agent) Requirements
+#
+# Core Engine, Web Server, MCP Server, REST API & Automated Tests have ZERO third-party dependencies!
+# Runs on pure Python 3.10+ standard library out-of-the-box.
+#
+# Optional dependencies for generating PDF reports from markdown:
+reportlab>=4.0.0
+pymupdf>=1.23.0
