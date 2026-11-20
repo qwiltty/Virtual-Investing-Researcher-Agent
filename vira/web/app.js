@@ -36,9 +36,11 @@ const modes = {
 };
 
 const horizons = {
-  1:{days:1,label:"1 день",term:"1 торговый день"},
-  7:{days:7,label:"7 дней",term:"7 торговых дней"},
-  21:{days:21,label:"Месяц",term:"21 торговый день"}
+  1:{days:1,label:"1D",term:"1 торговый день"},
+  7:{days:7,label:"7D",term:"7 торговых дней"},
+  21:{days:21,label:"1M",term:"21 торговый день"},
+  63:{days:63,label:"3M",term:"63 торговых дня"},
+  126:{days:126,label:"6M",term:"126 торговых дней"}
 };
 const month = horizons[21];
 let horizon = month;
@@ -71,11 +73,12 @@ function icon(name) {
 }
 
 const link = (to,label,variant="") => `<a class="button ${variant}" href="#${to}">${label}${icon("arrow")}</a>`;
+const riskComparison = period => `compare/risk/${mode}/${period.days}`;
 const symbol = asset => `<span class="symbol ${asset.style}" aria-hidden="true">${asset.initials}</span>`;
 const sizes = value => Math.round((value + Number.EPSILON)*100)/100;
 
 function scenarioRate(item,index,period=horizon) {
-  return item.returns[index]*period.days/month.days;
+  return Math.max(-100,item.returns[index]*period.days/month.days);
 }
 
 function scenarioChange(amount,item,index,period=horizon) {
@@ -122,7 +125,7 @@ function issuerTakeaway(item,key) {
 
 function horizonPicker(id) {
   return `<div class="segmented horizon-picker" id="${id}" role="group" aria-label="Горизонт прогноза">
-    ${Object.values(horizons).map(period=>`<button type="button" data-horizon="${period.days}" aria-pressed="${period===horizon}">${period.label}</button>`).join("")}
+    ${Object.values(horizons).map(period=>`<button type="button" data-horizon="${period.days}" title="${period.term}" aria-pressed="${period===horizon}">${period.label}</button>`).join("")}
   </div>`;
 }
 
@@ -133,7 +136,7 @@ function chartFrame(title,subtitle,values,kind,price=0) {
       <strong>${kind==="portfolio"?money(values[index],true):percent(values[index],true)}</strong>
       ${kind==="portfolio"?`<small>${percent(values[index]/price*100,true)}</small>`:""}
     </button>`).join("")}</div>`;
-  const options = {kind,values,price,days:horizon.days};
+  const options = {kind,values,price,days:kind==="history"?Math.min(horizon.days,values.length-1):horizon.days};
   chart=options;
   return `<section class="card chart-card"><div class="card-title"><div><h2>${title}</h2>${subtitle?`<p class="sub">${subtitle}</p>`:""}</div>
     ${kind==="portfolio"?"":horizonPicker("horizon-chart")}</div>
@@ -158,50 +161,44 @@ function positionScenarios(item,amount) {
   }).join("")}</span>`;
 }
 
-function portfolioDecision() {
-  const state=modes[mode];
-  const result=calculate(state.amounts,state.cash);
+function portfolioSummary(state,result) {
+  const {total,changes}=result;
+  const baseChange=changes[1];
+  const changeTone=baseChange>0?"positive":baseChange<0?"negative":"";
   const positions=Object.entries(state.amounts).filter(([,amount])=>amount>0);
   const stockValue=positions.filter(([key])=>assets[key].kind==="Акция").reduce((sum,[,amount])=>sum+amount,0);
   const groups=[
     {name:"Акции",value:stockValue,color:"#ffdd2d"},
-    {name:"Облигации",value:result.total-state.cash-stockValue,color:"#62a4d9"},
+    {name:"Облигации",value:total-state.cash-stockValue,color:"#62a4d9"},
     {name:"Деньги",value:state.cash,color:"#b7bfcd"}
   ];
   let offset=0;
   const arcs=groups.map(group=>{
-    const share=group.value/result.total*100;
+    const share=group.value/total*100;
     const arc=`<circle cx="70" cy="70" r="56" pathLength="100" fill="none" stroke="${group.color}" stroke-width="13" stroke-dasharray="${share} ${100-share}" stroke-dashoffset="${-offset}"/>`;
     offset+=share;
     return share>0?arc:"";
   }).join("");
-  const contributions=positions.map(([key,amount])=>({key,value:scenarioChange(amount,assets[key],1)})).sort((a,b)=>b.value-a.value);
-  const maxContribution=Math.max(...contributions.map(item=>Math.abs(item.value)),1);
   return `<section class="card portfolio-summary" aria-label="Обзор портфеля">
-    <div class="summary-balance">
-      <h2>Ваш портфель</h2>
-      <strong class="balance-value">${money(result.total)}</strong>
-      <dl class="balance-details">
-        <div><dt>Стоимость бумаг</dt><dd>${money(result.total-state.cash)}</dd></div>
-        <div><dt>Свободно для покупки</dt><dd>${money(state.cash)}</dd></div>
-      </dl>
-      ${link("compare","Сравнить варианты")}
-    </div>
     <div class="summary-allocation">
       <h2>Состав портфеля</h2>
+      <dl class="allocation-values">
+        <div><dt>Текущая стоимость</dt><dd class="allocation-total">${money(total)}</dd></div>
+        <div>
+          <dt>Прогноз по базовому сценарию</dt>
+          <dd class="allocation-change ${changeTone}"><strong>${money(baseChange,true)}</strong> <span>(${percent(baseChange/total*100,true)})</span></dd>
+        </div>
+      </dl>
       <div class="allocation-body">
         <div class="allocation-ring">
           <svg viewBox="0 0 140 140" aria-hidden="true" focusable="false"><g transform="rotate(-90 70 70)">${arcs}</g></svg>
           <div class="allocation-center"><strong>${positions.length}</strong><span>бумаги</span></div>
         </div>
-        <dl class="allocation-legend">${groups.map(group=>`<div><dt><i style="background:${group.color}" aria-hidden="true"></i>${group.name}<strong>${percent(group.value/result.total*100)}</strong></dt><dd>${money(group.value)}</dd></div>`).join("")}</dl>
+        <dl class="allocation-legend">${groups.map(group=>`<div><dt><i style="background:${group.color}" aria-hidden="true"></i>${group.name}<strong>${percent(group.value/total*100)}</strong></dt><dd>${money(group.value)}</dd></div>`).join("")}</dl>
       </div>
+      ${link("compare","Сравнить варианты")}
     </div>
-    <div class="summary-forecast">
-      <h2>Что влияет на прогноз</h2>
-      <div class="contribution-list">${contributions.map(({key,value})=>`<a class="contribution-item" href="#asset/${key}" aria-label="${assets[key].name}: вклад в базовый сценарий ${money(value,true)}. Открыть бумагу."><span>${assets[key].name}</span><strong class="${value<0?"negative":"positive"}">${money(value,true)}</strong><span class="contribution-track" aria-hidden="true"><i style="width:${Math.abs(value)/maxContribution*100}%;background:${value<0?"var(--red)":"#62a4d9"}"></i></span></a>`).join("")}</div>
-      <div class="forecast-total"><span>Изменение портфеля</span><strong class="${result.changes[1]<0?"negative":"positive"}">${money(result.changes[1],true)} <small>(${percent(result.changes[1]/result.total*100,true)})</small></strong></div>
-    </div>
+    ${portfolioAlerts(state)}
   </section>`;
 }
 
@@ -209,26 +206,30 @@ function portfolioAlerts(state) {
   const alerts=[];
   if(state.amounts.A>0) alerts.push(`<article class="portfolio-alert"><div class="alert-title"><span class="alert-symbol" aria-hidden="true">!</span><h3>СеверТех: стоимость долга</h3></div><p>Новые условия финансирования могут увеличить расходы. Денежный поток в учебном отчёте снизился на 11%.</p><details><summary>Что проверить</summary><ul><li>Ставку и срок рефинансирования долга.</li><li>Причину снижения денежного потока и способность покрывать процентные расходы.</li></ul><a class="text-button" href="#asset/A">Отчёт и новости СеверТеха ${icon("arrow")}</a></details></article>`);
   if(state.amounts.O2>0) alerts.push(`<article class="portfolio-alert"><div class="alert-title"><span class="alert-symbol neutral" aria-hidden="true">?</span><h3>Энергия: нет стакана</h3></div><p>Снимок заявок недоступен — объём покупки и продажи неизвестен.</p><details><summary>Что проверить</summary><ul><li>Свежесть котировок и наличие заявок.</li><li>Разницу между ценами покупки и продажи и объём по нужной цене.</li></ul><a class="text-button" href="#asset/O2">Открыть выпуск ${icon("arrow")}</a></details></article>`);
-  return `<section class="card alert-widget" aria-labelledby="alerts-title"><div class="alert-widget-head"><h2 id="alerts-title">Требует внимания</h2><span class="alert-count">${alerts.length}</span></div>${alerts.join("")||'<p>В учебном наборе нет предупреждений.</p>'}</section>`;
+  return `<section class="card alert-widget" aria-labelledby="alerts-title"><div class="alert-widget-head"><h2 id="alerts-title">Требует внимания</h2><span class="alert-count">${alerts.length}</span></div><div class="alert-list" tabindex="0" role="region" aria-label="Список предупреждений">${alerts.join("")||'<p>В учебном наборе нет предупреждений.</p>'}</div></section>`;
 }
 
 function limitChart(value,limit,max,color,label) {
   return `<div class="limit-chart" role="img" aria-label="${label}: ${percent(value)}, лимит ${percent(limit)}"><div class="limit-track" style="--threshold:${limit/max*100}%"><span style="width:${Math.min(100,Math.max(0,value/max*100))}%;background:${color}"></span><i></i></div><div class="limit-axis"><span>0%</span><strong style="left:${limit/max*100}%">Лимит ${percent(limit)}</strong><span>${percent(max)}</span></div></div>`;
 }
 
-function portfolioRisk(state,result,positions) {
+function portfolioRisk(result,positions) {
   const lossLimit=result.total*.1;
   const headroom=sizes(lossLimit-result.monthLoss);
+  const lossPercent=result.loss/result.total*100;
+  const monthLossPercent=result.monthLoss/result.total*100;
   const [largestKey,largestAmount]=positions[0];
   const share=largestAmount/result.total*100;
   const colors=["#c28b18","#62a4d9","#8292ae","#bcc7d7"];
-  const losses=positions.map(([key,amount])=>({key,loss:Math.max(0,-scenarioChange(amount,assets[key],2,month))})).sort((a,b)=>b.loss-a.loss);
+  const losses=positions.map(([key,amount])=>({key,loss:Math.max(0,-scenarioChange(amount,assets[key],2))})).sort((a,b)=>b.loss-a.loss);
   const totalLoss=losses.reduce((total,item)=>total+item.loss,0);
-  return `<section class="card portfolio-risk-panel" aria-labelledby="risk-title"><div class="risk-panel-head"><h2 id="risk-title">Контроль риска</h2><span>${result.limit?"Лимит достигнут":"В пределах учебных лимитов"} · за месяц</span></div><div class="risk-panel-grid">
-    <div class="risk-panel-metric"><h3>Возможный убыток</h3><div class="risk-panel-value">${money(result.monthLoss)} <small>${percent(result.monthLoss/result.total*100)}</small></div><p>В пессимистичном сценарии</p>${limitChart(result.monthLoss/result.total*100,10,Math.max(15,result.monthLoss/result.total*100),result.lossLimit?"var(--red)":"#c28b18","Убыток за месяц")}<div class="risk-room">${headroom>0?`До лимита <strong>${money(headroom)}</strong>`:`Лимит ${headroom===0?"достигнут":"превышен на <strong>"+money(-headroom)+"</strong>"}`}</div></div>
-    <div class="risk-panel-metric"><h3>Доля крупнейшей бумаги</h3><div class="risk-panel-value">${percent(share)} <small>${assets[largestKey].name}</small></div><p>${money(largestAmount)} из ${money(result.total)}</p>${limitChart(share,45,Math.max(60,share),result.concentrationLimit?"var(--red)":"#62a4d9","Крупнейшая доля")}<div class="risk-room">${share<45?`До лимита <strong>${sizes(45-share).toLocaleString("ru-RU")} п. п.</strong>`:"Лимит концентрации достигнут"}</div></div>
-    <div class="risk-panel-metric loss-sources"><h3>Из чего складывается убыток</h3><p>Вклад бумаг в тот же сценарий</p><div class="loss-stack" aria-hidden="true">${losses.map((item,i)=>`<span style="width:${totalLoss?item.loss/totalLoss*100:0}%;background:${colors[i%colors.length]}"></span>`).join("")}</div><ul>${losses.map((item,i)=>`<li><a href="#asset/${item.key}"><i style="background:${colors[i%colors.length]}" aria-hidden="true"></i><span>${assets[item.key].name}</span><strong>${money(item.loss)}</strong></a></li>`).join("")}</ul></div>
-  </div><details class="risk-help"><summary>Как читать эти оценки</summary><p>Убыток рассчитан для пессимистичного сценария на 21 торговый день. Лимит убытка — 10% стоимости портфеля, лимит одной бумаги — 45%. Касание лимита считается его достижением. Запас показывает расстояние до ограничения модели и не гарантирует защиту: фактический убыток может быть больше. Полосы вклада показывают распределение сценарного убытка между бумагами; вероятность падения не рассчитана. При выборе короткого периода месячные лимиты сохраняются.</p></details></section>`;
+  return `<section class="card portfolio-risk-panel" aria-labelledby="risk-title"><div class="risk-panel-head"><h2 id="risk-title">Контроль риска</h2>${link(riskComparison(horizon),"Уменьшить риск")}</div><div class="risk-panel-grid">
+    <div class="risk-panel-metric"><h3>Возможный убыток</h3><div class="risk-panel-value">${money(result.loss)} <small>${percent(lossPercent)}</small></div>
+      ${horizon===month?"":`<p class="risk-limit-context">Убыток за месяц для проверки лимита · <strong>${percent(monthLossPercent)}</strong></p>`}
+      ${limitChart(monthLossPercent,10,Math.max(15,monthLossPercent),result.lossLimit?"var(--red)":"#c28b18","Убыток за месяц")}<div class="risk-room">${headroom>0?`До месячного лимита <strong>${money(headroom)}</strong>`:`Месячный лимит ${headroom===0?"достигнут":"превышен на <strong>"+money(-headroom)+"</strong>"}`}</div></div>
+    <div class="risk-panel-metric"><h3>Текущая доля крупнейшей бумаги</h3><div class="risk-panel-value">${percent(share)} <small>${assets[largestKey].name}</small></div>${limitChart(share,45,Math.max(60,share),result.concentrationLimit?"var(--red)":"#62a4d9","Крупнейшая доля")}<div class="risk-room">${share<45?`До лимита <strong>${sizes(45-share).toLocaleString("ru-RU")} п. п.</strong>`:"Лимит концентрации достигнут"}</div></div>
+    <div class="risk-panel-metric loss-sources"><h3>Из чего складывается убыток</h3><p>Вклад бумаг за выбранный период</p><div class="loss-stack" aria-hidden="true">${losses.map((item,i)=>`<span style="width:${totalLoss?item.loss/totalLoss*100:0}%;background:${colors[i%colors.length]}"></span>`).join("")}</div><ul>${losses.map((item,i)=>`<li><a href="#asset/${item.key}"><i style="background:${colors[i%colors.length]}" aria-hidden="true"></i><span>${assets[item.key].name}</span><strong>${money(item.loss)}</strong></a></li>`).join("")}</ul></div>
+  </div><details class="risk-help"><summary>Как читать эти оценки</summary><p>Здесь показаны возможный убыток и вклад бумаг в пессимистичном сценарии за выбранный на графике период. Лимит убытка 10% проверяется отдельно по месячному сценарию на 21 торговый день. Лимит 45% относится к текущей доле одной бумаги. Касание лимита считается его достижением. Запас показывает расстояние до ограничения модели. Фактический убыток может быть больше.</p></details></section>`;
 }
 
 function overview() {
@@ -236,14 +237,13 @@ function overview() {
   const result=calculate(state.amounts,state.cash);
   const positions=Object.entries(state.amounts).sort((a,b)=>b[1]-a[1]);
   return `<div class="page-head portfolio-page-head"><div><h1>Прогноз портфеля</h1></div><div class="portfolio-head-actions">${horizonPicker("horizon-overview")}</div></div>
-    ${portfolioDecision()}
+    ${portfolioSummary(state,result)}
     <div class="columns portfolio-columns">
       ${chartFrame("Стоимость портфеля","",result.changes,"portfolio",result.total)}
-      <aside class="stack" aria-label="Предупреждения по портфелю">${portfolioAlerts(state)}</aside>
-      ${portfolioRisk(state,result,positions)}
+      ${portfolioRisk(result,positions)}
     </div>
-    <div class="section-head positions-head"><h2>Позиции портфеля</h2></div>
-    <div class="card table-card">
+    <section class="card table-card" aria-labelledby="positions-title">
+      <h2 id="positions-title">Позиции портфеля</h2>
       <div class="asset-head" aria-hidden="true"><span class="asset-name">Бумага</span><span>Сейчас в портфеле</span><span class="position-scenarios">${series.map(({name})=>`<span>${name}</span>`).join("")}</span><span>Оценка</span><span></span></div>
       ${positions.map(([key,value])=>{
         const item=assets[key];
@@ -254,7 +254,7 @@ function overview() {
           <span class="risk-cell">${instrumentStatus(key)}</span>${icon("arrow")}
         </a>`;
       }).join("")}
-    </div>`;
+    </section>`;
 }
 
 function orderBook(item,key) {
@@ -289,7 +289,7 @@ function assetPage(key) {
   const item=assets[key];
   const heading=tab==="book"?orderBook(item,key):tab==="scenarios"?
     chartFrame("Сценарии бумаги",`Учебный расчёт на ${horizon.term}`,series.map((_,i)=>scenarioRate(item,i)),"asset",item.price):
-    chartFrame("История цены",`Учебные данные · ${horizon.term}`,item.history.slice(-(horizon.days+1)),"history");
+    chartFrame("История цены",`Учебные данные · ${horizon.days>item.history.length-1?"доступен только 1M (21 торговый день)":horizon.term}`,item.history.slice(-(horizon.days+1)),"history");
   return `<a class="back" href="#portfolio"><span aria-hidden="true">‹</span> К портфелю</a>
     <div class="page-head asset-heading"><div class="asset-hero">${symbol(item)}<div><h1>${item.name}</h1><p class="sub">${item.kind} · ${item.ticker}</p></div></div>
       <div class="asset-quote"><span class="metric-name">Учебная цена</span><div class="quote">${money(item.price)}</div></div>
@@ -322,13 +322,16 @@ function assetPage(key) {
     </div>`;
 }
 
-function choices() {
+function choices(reduceRisk=false) {
   const state=modes[mode];
   const base={...state.amounts};
-  const options=mode==="review" ? [
-    {id:"hold",title:"Держать СеверТех",amounts:base,cash:0},
-    {id:"sell",title:"Продать и оставить деньги",amounts:{...base,A:0},cash:base.A},
-    {id:"replace",title:"Заменить на Вектор",amounts:{...base,A:0,B:base.B+base.A},cash:0}
+  const review=reduceRisk||mode==="review";
+  const options=review ? [
+    {id:"hold",title:"Держать СеверТех",amounts:base,cash:state.cash},
+    {id:"sell",title:"Продать и оставить деньги",amounts:{...base,A:0},cash:state.cash+base.A},
+    reduceRisk
+      ? {id:"reduce",title:"Сократить СеверТех вдвое",amounts:{...base,A:base.A/2},cash:state.cash+base.A/2}
+      : {id:"replace",title:"Заменить на Вектор",amounts:{...base,A:0,B:base.B+base.A},cash:state.cash}
   ] : [
     {id:"hold",title:"Оставить деньги",amounts:base,cash:state.cash},
     {id:"add",title:"Докупить СеверТех",amounts:{...base,A:base.A+state.cash},cash:0},
@@ -336,9 +339,9 @@ function choices() {
   ];
   const calculated=options.map(option=>({...option,...calculate(option.amounts,option.cash)}));
   const baseline=calculated[0];
-  const eligible=calculated.filter(option=>!option.limit && (option===baseline || (mode==="review"?
+  const eligible=calculated.filter(option=>!option.limit && (option===baseline || (review?
     option.loss<baseline.loss || option.share<baseline.share : option.changes[1]>baseline.changes[1])));
-  eligible.sort((a,b)=>mode==="review"?a.loss-b.loss||a.share-b.share:b.changes[1]-a.changes[1]);
+  eligible.sort((a,b)=>review?a.loss-b.loss||a.share-b.share:b.changes[1]-a.changes[1]);
   return {baseline,preferred:eligible[0],sorted:[...eligible,...calculated.filter(option=>!eligible.includes(option))]};
 }
 
@@ -366,12 +369,12 @@ function saleExample(item) {
   const contributions=scenarioContributions(item.amounts,0);
   return `<div class="option-example">
     <p><strong>Откуда ${money(item.changes[0],true)}?</strong> В оптимистичном сценарии дорожают бумаги, которые остались: ${contributions.map(([name,,,impact])=>`${name} ${money(impact,true)}`).join(", ")}.</p>
-    <p>${money(item.cash)} от продажи СеверТеха остаются на счёте без процентов.</p>
+    <p>${money(modes[mode].amounts.A)} от продажи СеверТеха остаются на счёте без процентов.</p>
   </div>`;
 }
 
-function comparePage() {
-  const {baseline,preferred,sorted}=choices();
+function comparePage(reduceRisk) {
+  const {baseline,preferred,sorted}=choices(reduceRisk);
   const maxChange=Math.max(1,...sorted.flatMap(item=>item.changes.map(change=>Math.abs(change))));
   return `<a class="back" href="#portfolio"><span aria-hidden="true">‹</span> К портфелю</a>
     <div class="page-head compare-page-head"><div><h1>Сравнение вариантов</h1></div><div class="compare-period"><span class="metric-name">Горизонт прогноза</span>${horizonPicker("horizon-compare")}</div></div>
@@ -405,28 +408,30 @@ function comparePage() {
         }).join("")}
         <div><dt>Крупнейшая доля</dt><dd class="${item.concentrationLimit?"negative":""}">${percent(item.share)} <small>${assets[largest].name}</small></dd></div>
       </dl>
-      <a class="button option-report-link" href="#report/${mode}/${horizon.days}/${item.id}" target="_blank" rel="noopener" aria-label="Подробнее: ${item.title} (новая вкладка)">Подробнее</a>
+      <a class="button option-report-link" href="#report/${mode}/${horizon.days}/${item.id}${reduceRisk?"/risk":""}" target="_blank" rel="noopener" aria-label="Подробнее: ${item.title} (новая вкладка)">Подробнее</a>
     </section>`;}).join("")}</div>
     `;
 }
 
 const reportDecisions = new Map();
-function reportDecisionKey() { return `${mode}/${horizon.days}/${currentRoute().optionId}`; }
+function reportDecisionKey() { return location.hash; }
 function reportDecisionText(value) {
   return value === "confirm" ? "Вариант выбран в этом сеансе. Заявка на покупку не создаётся." : value === "reject" ? "Вариант отклонён в этом сеансе. Можно вернуться к сравнению или изменить выбор." : "Выбор относится только к учебному отчёту. Сделки не совершаются.";
 }
 
-function forecastReport(item) {
-  const {baseline,preferred}=choices();
+function forecastReport(item,reduceRisk) {
+  const {baseline,preferred}=choices(reduceRisk);
+  const review=reduceRisk||mode==="review";
+  const compareRoute=reduceRisk?riskComparison(horizon):"compare";
   const baseDifference=sizes(item.changes[1]-baseline.changes[1]);
-  const lossDifference=sizes(item.monthLoss-baseline.monthLoss);
-  const focusKeys=["add","hold","sell"].includes(item.id)?["A"]:["A","B"];
+  const lossDifference=sizes(item.loss-baseline.loss);
+  const focusKeys=["add","hold","sell","reduce"].includes(item.id)?["A"]:["A","B"];
   const changes=Object.entries(item.amounts).filter(([key,value])=>value!==modes[mode].amounts[key]);
   const selected=reportDecisions.get(reportDecisionKey());
   const differenceText=(value,more,less)=>value===0?"Без изменений":`${money(Math.abs(value))} ${value>0?more:less}`;
   const status=item.limit?"Достигнут лимит риска":item.id===preferred?.id?"Первый по правилам сравнения":"В пределах лимитов";
   return `<div class="report-page">
-    <a class="back" href="#compare"><span aria-hidden="true">‹</span> Все варианты</a>
+    <a class="back" href="#${compareRoute}"><span aria-hidden="true">‹</span> Все варианты</a>
     <header class="page-head report-heading"><div><h1>${item.title}</h1><p class="sub">Разбор варианта для портфеля ${money(item.total)}</p></div>
       <div class="report-period"><span class="metric-name">Срок сценария</span><strong>${horizon.term}</strong></div>
     </header>
@@ -439,18 +444,18 @@ function forecastReport(item) {
       <div class="report-cash"><span>Свободные деньги после действия</span><strong>${money(item.cash)}</strong></div>
       <div class="report-key-results">
         <div><span>Базовый результат за выбранный срок</span><strong>${money(item.changes[1],true)}</strong><small>Стоимость портфеля ${money(item.total+item.changes[1])}</small></div>
-        <div><span>К исходному варианту</span><strong>${money(baseDifference,true)}</strong><small>${mode==="topup"?"Если оставить деньги на счёте":"Если сохранить состав портфеля"}</small></div>
-        <div><span>Пессимистичный убыток за месяц</span><strong class="negative">${money(item.monthLoss)}</strong><small>${lossDifference===0?"Такой же, как в исходном варианте":differenceText(lossDifference,"больше","меньше")+" исходного убытка"}</small></div>
+        <div><span>К исходному варианту</span><strong>${money(baseDifference,true)}</strong><small>${review?"Если сохранить состав портфеля":"Если оставить деньги на счёте"}</small></div>
+        <div><span>Пессимистичный убыток за выбранный срок</span><strong class="negative">${money(item.loss)}</strong><small>${lossDifference===0?"Такой же, как в исходном варианте":differenceText(lossDifference,"больше","меньше")+" исходного убытка"}</small></div>
       </div>
-      <p class="report-tradeoff">${item.limit?"Вариант достиг ограничения: проверьте лимиты перед выбором.":baseDifference>0&&lossDifference>0?`Дополнительный базовый результат ${money(baseDifference)} сопровождается ростом месячного сценарного убытка на ${money(lossDifference)}.`:item.id==="hold"?"Это исходный вариант, с которым сравниваются остальные действия.":"Сопоставьте изменение базового результата с убытком и долей крупнейшей позиции."}</p>
+      <p class="report-tradeoff">${item.limit?"Вариант достиг ограничения: проверьте лимиты перед выбором.":baseDifference>0&&lossDifference>0?`Дополнительный базовый результат ${money(baseDifference)} сопровождается ростом сценарного убытка на ${money(lossDifference)} за тот же срок.`:item.id==="hold"?"Это исходный вариант, с которым сравниваются остальные действия.":"Сопоставьте изменение базового результата с убытком и долей крупнейшей позиции."}</p>
     </section>
     <nav class="report-index" aria-label="Разделы отчёта">
       ${[["risk","Риск"],["forecast","Сценарии"],["evidence","Обоснование"],["decision","Выбор варианта"]].map(([id,label])=>`<button type="button" data-report-section="report-${id}">${label}</button>`).join("")}
     </nav>
     <section class="card report-section" id="report-risk" tabindex="-1">
-      <div class="report-section-head"><h2>Риск после действия</h2><span class="metric-name">Лимиты проверяются за месяц</span></div>
+      <div class="report-section-head"><h2>Лимиты после действия</h2></div>
       <div class="report-risk-grid">
-        <div><div class="report-risk-value"><h3>Сценарный убыток</h3><strong>${percent(item.monthLoss/item.total*100)}</strong></div>
+        <div><div class="report-risk-value"><h3>Сценарный убыток за месяц</h3><strong>${percent(item.monthLoss/item.total*100)}</strong></div>
           ${limitChart(item.monthLoss/item.total*100,10,Math.max(15,item.monthLoss/item.total*100),"#ad3449","Убыток за месяц")}
           <p>${item.lossLimit?"Лимит 10% достигнут":"До лимита 10% остаётся "+money(item.total*.1-item.monthLoss)}</p></div>
         <div><div class="report-risk-value"><h3>Крупнейшая позиция</h3><strong>${percent(item.share)}</strong></div>
@@ -479,24 +484,27 @@ function forecastReport(item) {
       </div></details>
       <details class="report-disclosure"><summary>Методика и правила сравнения</summary><div class="report-detail-body">
         <p>В бумагах ${money(item.total-item.cash)}, на счёте ${money(item.cash)}. Деньги на счёте сохраняют стоимость.</p>
-        <p>Доходность каждой бумаги за месяц умножается на ${horizon.days}/21, затем на сумму позиции. Сумма вкладов даёт изменение стоимости портфеля. Округление производится до копеек.</p>
-        <p>${mode==="review"?"Сначала проверяются лимиты. Альтернатива должна уменьшить убыток или крупнейшую долю. Допустимые варианты упорядочены по убытку, затем по доле.":"Сначала проверяются лимиты. Покупка должна улучшать базовый результат относительно хранения денег на счёте. Среди допустимых вариантов первым идёт вариант с наибольшим базовым результатом."}</p>
+        <p>Доходность каждой бумаги за месяц умножается на ${horizon.days}/21, затем на сумму позиции. Это линейная учебная модель; снижение стоимости бумаги ограничено 100%. Сумма вкладов даёт изменение стоимости портфеля. Округление производится до копеек.</p>
+        <p>${review?"Сначала проверяются лимиты. Альтернатива должна уменьшить убыток или крупнейшую долю. Допустимые варианты упорядочены по убытку, затем по доле.":"Сначала проверяются лимиты. Покупка должна улучшать базовый результат относительно хранения денег на счёте. Среди допустимых вариантов первым идёт вариант с наибольшим базовым результатом."}</p>
         ${item.id==="sell"?saleExample(item):""}
       </div></details>
     </section>
     <section class="card report-section report-decision" id="report-decision" tabindex="-1" aria-labelledby="report-decision-title">
       <div><h2 id="report-decision-title">Ваш выбор</h2><p>${item.title}</p><p class="report-note" role="status" data-report-status>${reportDecisionText(selected)}</p></div>
-      <div class="report-actions"><button class="button" type="button" data-report-decision="confirm" aria-pressed="${selected==="confirm"}">Выбрать вариант</button><button class="button secondary" type="button" data-report-decision="reject" aria-pressed="${selected==="reject"}">Отклонить вариант</button><a class="report-compare-link" href="#compare">Вернуться к сравнению</a></div>
+      <div class="report-actions"><button class="button" type="button" data-report-decision="confirm" aria-pressed="${selected==="confirm"}">Выбрать вариант</button><button class="button secondary" type="button" data-report-decision="reject" aria-pressed="${selected==="reject"}">Отклонить вариант</button><a class="report-compare-link" href="#${compareRoute}">Вернуться к сравнению</a></div>
     </section>
   </div>`;
 }
 
 function currentRoute() {
-  const [page,key,view,optionId]=location.hash.slice(1).split("/");
+  const [page,key,view,optionId,purpose]=location.hash.slice(1).split("/");
   if(page==="report" && Object.hasOwn(modes,key) && Object.hasOwn(horizons,view)){
-    return {page,mode:key,days:view,optionId};
+    return {page,mode:key,days:view,optionId,reduceRisk:purpose==="risk"};
   }
   if(page==="asset" && Object.hasOwn(assets,key)) return {page,key,tab:view==="scenarios"?view:"history"};
+  if(page==="compare" && key==="risk" && Object.hasOwn(modes,view) && Object.hasOwn(horizons,optionId)){
+    return {page,mode:view,days:optionId,reduceRisk:true};
+  }
   if(page==="compare") return {page};
   return {page:"portfolio"};
 }
@@ -504,10 +512,12 @@ function currentRoute() {
 function render(resetFocus=false) {
   const route=currentRoute();
   let reportItem;
-  if(route.page==="report"){
+  if(route.mode){
     mode=route.mode;
     horizon=horizons[route.days];
-    reportItem=choices().sorted.find(item=>item.id===route.optionId);
+  }
+  if(route.page==="report"){
+    reportItem=choices(route.reduceRisk).sorted.find(item=>item.id===route.optionId);
     if(!reportItem) route.page="compare";
   }
   if(lastRoute!==location.hash){
@@ -523,7 +533,7 @@ function render(resetFocus=false) {
   });
   const titles={portfolio:"Прогноз портфеля",asset:route.key?assets[route.key].name:"Карточка бумаги",compare:"Сравнение вариантов"};
   document.title="VIRA — "+(reportItem?.title??titles[route.page]);
-  main.innerHTML=reportItem?forecastReport(reportItem):route.page==="asset"?assetPage(route.key):route.page==="compare"?comparePage():overview();
+  main.innerHTML=reportItem?forecastReport(reportItem,route.reduceRisk):route.page==="asset"?assetPage(route.key):route.page==="compare"?comparePage(route.reduceRisk):overview();
   if(chart) bindChart(chart);
   if(resetFocus){
     window.scrollTo(0,0);
@@ -570,7 +580,7 @@ function drawChart(canvas,options,hidden=new Set()) {
     const axisLabel=portfolio?(value/1000).toLocaleString("ru-RU")+" тыс.":money(value);
     context.fillText(axisLabel,left-8,ordinate);
   }
-  const axisDays={1:[0,1],7:[0,3,7],21:[0,7,14,21]};
+  const axisDays={1:[0,1],7:[0,3,7],21:[0,7,14,21],63:[0,21,42,63],126:[0,42,84,126]};
   const historyLabels=options.days===1?[[0,"Вчера"],[1,"Сегодня"]]:[[0,options.days+" дн. назад"],[.5,Math.round(options.days/2)+" дн. назад"],[1,"Сегодня"]];
   const labels=history?historyLabels:axisDays[options.days].map(day=>[
     day/options.days,day===0?"Сегодня":width<380&&day!==options.days?String(day):`${day}-й день`
@@ -658,6 +668,8 @@ main.addEventListener("click",event=>{
     if(period===horizon) return;
     const pickerId=horizonButton.closest(".horizon-picker").id;
     horizon=period;
+    const route=currentRoute();
+    if(route.page==="compare" && route.reduceRisk) history.replaceState(null,"",`#${riskComparison(period)}`);
     render();
     document.querySelector(`#${pickerId} [data-horizon="${period.days}"]`).focus({preventScroll:true});
     return;
