@@ -4,20 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>VIRA — Прогноз портфеля</title>
+  <title>VIRA — Санитар портфеля</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="style.css">
+  <script src="forecast-snapshots.js" defer></script>
+  <script src="sanitizer.js" defer></script>
+  <script src="portfolio-archive.js" defer></script>
+  <script src="portfolio-chart.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">К содержанию</a>
   <header class="site-header">
     <div class="shell topbar">
-      <a class="brand" href="#portfolio" aria-label="VIRA, прогноз портфеля">
+      <a class="brand" href="#portfolio" aria-label="VIRA, санитар портфеля">
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
         <span>VIRA</span>
       </a>
-      <span class="product-name">Портфельная аналитика</span>
+      <nav class="audit-nav" aria-label="Разделы"><a data-nav="portfolio" href="#portfolio">Портфель</a><a data-nav="fit" href="#fit">Подбор по цели</a></nav>
       <span class="demo-note"><span aria-hidden="true"></span>Учебные данные</span>
       <button id="open-trailer-btn" type="button" style="display:inline-flex; align-items:center; gap:6px; background:#ffdd2d; color:#1c2024; border:1px solid rgba(0,0,0,0.06); padding:6px 14px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; margin-left:12px; transition:opacity .15s ease;">
         <span aria-hidden="true">▶</span> Видео-трейлер
