@@ -750,5 +750,208 @@ main.addEventListener("click",event=>{
   dialog.showModal();
 });
 dialog.addEventListener("close",()=>{opener?.focus();opener=null;});
-window.addEventListener("hashchange",()=>render(true));
-render();
+window.addEventListener("hashchange",()=>{ if(getSessionUser()) render(true); });
+
+/* --- Auth Gate (Вход и регистрация) --- */
+const AUTH_USERS_KEY = "vira_users_v1";
+const AUTH_SESSION_KEY = "vira_session_v1";
+const DEFAULT_DEMO_USER = {
+  name: "Андрей",
+  identity: "investor@tbank.ru",
+  password: "vira2026",
+  goal: "Дивиденды"
+};
+
+function loadUsers() {
+  try {
+    const raw = localStorage.getItem(AUTH_USERS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    const users = Array.isArray(parsed) ? parsed : [];
+    if (!users.some(u => u.identity.toLowerCase() === DEFAULT_DEMO_USER.identity)) {
+      users.unshift(DEFAULT_DEMO_USER);
+    }
+    return users;
+  } catch {
+    return [DEFAULT_DEMO_USER];
+  }
+}
+
+function saveUsers(users) {
+  try {
+    localStorage.setItem(AUTH_USERS_KEY, JSON.stringify(users));
+  } catch {}
+}
+
+function getSessionUser() {
+  try {
+    const raw = sessionStorage.getItem(AUTH_SESSION_KEY) || localStorage.getItem(AUTH_SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function setSessionUser(user) {
+  try {
+    const serialized = JSON.stringify({
+      name: user.name,
+      identity: user.identity,
+      goal: user.goal || "Дивиденды"
+    });
+    sessionStorage.setItem(AUTH_SESSION_KEY, serialized);
+    localStorage.setItem(AUTH_SESSION_KEY, serialized);
+  } catch {}
+}
+
+function clearSessionUser() {
+  try {
+    sessionStorage.removeItem(AUTH_SESSION_KEY);
+    localStorage.removeItem(AUTH_SESSION_KEY);
+  } catch {}
+}
+
+function initAuth() {
+  const gate = document.getElementById("auth-gate");
+  const header = document.getElementById("app-header");
+  const footer = document.getElementById("app-footer");
+  const loginForm = document.getElementById("login-form");
+  const registerForm = document.getElementById("register-form");
+  const errorBox = document.getElementById("auth-error");
+  const tabButtons = document.querySelectorAll("[data-auth-mode]");
+  const userBadge = document.getElementById("user-badge");
+  const logoutBtn = document.getElementById("logout-btn");
+  const demoBtn = document.getElementById("demo-login-btn");
+
+  const showError = (msg) => {
+    if (!errorBox) return;
+    if (!msg) {
+      errorBox.hidden = true;
+      errorBox.textContent = "";
+    } else {
+      errorBox.textContent = msg;
+      errorBox.hidden = false;
+    }
+  };
+
+  const setAuthMode = (targetMode) => {
+    showError("");
+    const isLogin = targetMode === "login";
+    loginForm.hidden = !isLogin;
+    registerForm.hidden = isLogin;
+    tabButtons.forEach(btn => {
+      const active = btn.dataset.authMode === targetMode;
+      btn.setAttribute("aria-selected", String(active));
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    const authTitle = document.getElementById("auth-title");
+    if (authTitle) {
+      authTitle.textContent = isLogin ? "Вход в VIRA" : "Регистрация в VIRA";
+    }
+  };
+
+  const enterApp = (user) => {
+    setSessionUser(user);
+    if (gate) gate.hidden = true;
+    if (header) header.hidden = false;
+    if (main) main.hidden = false;
+    if (footer) footer.hidden = false;
+    if (userBadge) {
+      userBadge.textContent = user.name;
+      userBadge.hidden = false;
+    }
+    render();
+  };
+
+  const exitApp = () => {
+    clearSessionUser();
+    if (header) header.hidden = true;
+    if (main) main.hidden = true;
+    if (footer) footer.hidden = true;
+    if (gate) gate.hidden = false;
+    setAuthMode("login");
+    loginForm.reset();
+    registerForm.reset();
+  };
+
+  tabButtons.forEach(btn => {
+    btn.addEventListener("click", () => setAuthMode(btn.dataset.authMode));
+  });
+
+  document.querySelectorAll("[data-toggle-pass]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const input = document.getElementById(btn.dataset.togglePass);
+      if (!input) return;
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      btn.textContent = show ? "Скрыть" : "Показать";
+    });
+  });
+
+  loginForm?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    showError("");
+    const identity = document.getElementById("login-identity").value.trim();
+    const password = document.getElementById("login-password").value;
+    if (!identity || !password) {
+      showError("Введите логин (e-mail) и пароль.");
+      return;
+    }
+    const users = loadUsers();
+    const found = users.find(u => u.identity.toLowerCase() === identity.toLowerCase());
+    if (!found || found.password !== password) {
+      showError("Неверный логин или пароль. Попробуйте снова или используйте быстрый демо-вход.");
+      return;
+    }
+    enterApp(found);
+  });
+
+  registerForm?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    showError("");
+    const name = document.getElementById("reg-name").value.trim();
+    const identity = document.getElementById("reg-identity").value.trim();
+    const password = document.getElementById("reg-password").value;
+    const passwordConfirm = document.getElementById("reg-password-confirm").value;
+
+    if (!name) {
+      showError("Укажите ваше имя.");
+      return;
+    }
+    if (!identity || identity.length < 3) {
+      showError("Укажите корректный логин или e-mail.");
+      return;
+    }
+    if (password.length < 6) {
+      showError("Пароль должен содержать не менее 6 символов.");
+      return;
+    }
+    if (password !== passwordConfirm) {
+      showError("Пароли не совпадают.");
+      return;
+    }
+    const users = loadUsers();
+    if (users.some(u => u.identity.toLowerCase() === identity.toLowerCase())) {
+      showError("Аккаунт с таким логином или e-mail уже существует.");
+      return;
+    }
+    const newUser = { name, identity, password };
+    users.push(newUser);
+    saveUsers(users);
+    enterApp(newUser);
+  });
+
+  demoBtn?.addEventListener("click", () => {
+    enterApp(DEFAULT_DEMO_USER);
+  });
+
+  logoutBtn?.addEventListener("click", exitApp);
+
+  const activeUser = getSessionUser();
+  if (activeUser) {
+    enterApp(activeUser);
+  } else {
+    exitApp();
+  }
+}
+
+initAuth();
