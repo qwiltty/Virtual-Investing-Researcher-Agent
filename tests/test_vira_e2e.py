@@ -97,7 +97,7 @@ class TestViraBrowserE2E(unittest.TestCase):
                 cmp_text = page.inner_text("main")
                 self.assertIn("Докупить СеверТех", cmp_text)
                 self.assertIn("Купить Вектор", cmp_text)
-                self.assertIn("102\u00a0526 ₽", cmp_text)
+                self.assertIn("7\u00a0244 ₽", cmp_text)
                 self.assertIn("Крупнейшая доля", cmp_text)
                 if screenshot_dir:
                     page.screenshot(

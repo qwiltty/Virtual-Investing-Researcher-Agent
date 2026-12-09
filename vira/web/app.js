@@ -154,23 +154,33 @@ function riskMeter(label,value,limit) {
     <progress value="${Math.min(value,limit)}" max="${limit}" aria-label="${label}" aria-valuetext="${percent(value)} при лимите ${percent(limit)}"></progress></div>`;
 }
 
-function positionScenarios(item,amount) {
-  return `<span class="position-scenarios">${series.map(({name},i)=>{
-    const rate=scenarioRate(item,i);
-    const change=scenarioChange(amount,item,i);
-    const endValue=sizes(amount+change);
-    return `<span class="position-scenario">
-      <span class="position-scenario-name">${name}</span>
-      <strong>${money(endValue)}</strong>
-      <small class="${change<0?"negative":change>0?"positive":""}"><span>${money(change,true)}</span> <span>(${percent(rate,true)})</span></small>
-    </span>`;
-  }).join("")}</span>`;
+function positionRiskCell(item,amount) {
+  const rate=scenarioRate(item,2,month);
+  const loss=scenarioChange(amount,item,2,month);
+  return `<span class="position-size">
+    <span class="position-size-label">Риск P10 (1 мес.): </span>
+    <strong class="negative">${money(loss,true)}</strong>
+    <small>${percent(rate,true)}</small>
+  </span>`;
+}
+
+function portfolioHistorySeries(amounts, cash) {
+  const len = assets.A.history.length;
+  const out = [];
+  for (let i = 0; i < len; i++) {
+    let sum = cash;
+    for (const [key, amount] of Object.entries(amounts)) {
+      const item = assets[key];
+      sum += amount * (item.history[i] / item.price);
+    }
+    out.push(sizes(sum));
+  }
+  return out;
 }
 
 function portfolioSummary(state,result) {
-  const {total,changes}=result;
-  const baseChange=changes[1];
-  const changeTone=baseChange>0?"positive":baseChange<0?"negative":"";
+  const {total,monthLoss}=result;
+  const riskPct = -monthLoss/total*100;
   const positions=Object.entries(state.amounts).filter(([,amount])=>amount>0);
   const stockValue=positions.filter(([key])=>assets[key].kind==="Акция").reduce((sum,[,amount])=>sum+amount,0);
   const groups=[
@@ -191,8 +201,8 @@ function portfolioSummary(state,result) {
       <dl class="allocation-values">
         <div><dt>Текущая стоимость</dt><dd class="allocation-total">${money(total)}</dd></div>
         <div>
-          <dt>Прогноз по базовому сценарию</dt>
-          <dd class="allocation-change ${changeTone}"><strong>${money(baseChange,true)}</strong> <span>(${percent(baseChange/total*100,true)})</span></dd>
+          <dt>Месячный риск (P10)</dt>
+          <dd class="allocation-change negative"><strong>${money(-monthLoss,true)}</strong> <span>(${percent(riskPct,true)})</span></dd>
         </div>
       </dl>
       <div class="allocation-body">
@@ -256,25 +266,30 @@ function overview() {
   const state=modes[mode];
   const result=calculate(state.amounts,state.cash);
   const positions=Object.entries(state.amounts).sort((a,b)=>b[1]-a[1]);
-  return `<div class="page-head portfolio-page-head"><div><h1>Прогноз портфеля</h1></div><div class="portfolio-head-actions">${horizonPicker("horizon-overview")}</div></div>
+  const historySeries=portfolioHistorySeries(state.amounts,state.cash);
+  return `<div class="page-head portfolio-page-head"><div><h1>Санитар портфеля</h1></div><div class="portfolio-head-actions">${horizonPicker("horizon-overview")}</div></div>
     ${portfolioSummary(state,result)}
     <div class="columns portfolio-columns">
-      ${chartFrame("Стоимость портфеля","",result.changes,"portfolio",result.total)}
+      ${chartFrame("Динамика стоимости портфеля","",historySeries.slice(-(Math.min(horizon.days,historySeries.length-1)+1)),"history",result.total)}
       ${portfolioRisk(result,positions)}
     </div>
     <section class="card table-card" aria-labelledby="positions-title">
       <h2 id="positions-title">Позиции портфеля</h2>
-      <div class="asset-head" aria-hidden="true"><span class="asset-name">Бумага</span><span>Сейчас в портфеле</span><span class="position-scenarios">${series.map(({name})=>`<span>${name}</span>`).join("")}</span><span>Оценка</span><span></span></div>
+      <div class="asset-head" aria-hidden="true"><span class="asset-name">Бумага</span><span>В портфеле</span><span>Риск P10 (1 мес.)</span><span>Статус</span><span></span></div>
       ${positions.map(([key,value])=>{
         const item=assets[key];
         return `<a class="asset-row" href="#asset/${key}">
-          <span class="asset-name">${symbol(item)}<span><strong>${item.name}</strong><small>${item.kind} · ${item.ticker}</small></span></span>
+          <span class="asset-name">${symbol(item)}<span><strong>${item.name}</strong><small>${item.kind} · ${item.ticker}</small><span class="goal-pill-wrap"><span class="goal-tag">Цель: ${item.kind==="Облигация"?"Сохранение капитала":"Дивиденды"}</span></span></span></span>
           <span class="position-size"><span class="position-size-label">Сейчас в портфеле: </span>${money(value)} <small>${percent(value/result.total*100)}</small></span>
-          ${positionScenarios(item,value)}
+          ${positionRiskCell(item,value)}
           <span class="risk-cell">${instrumentStatus(key)}</span>${icon("arrow")}
         </a>`;
       }).join("")}
-    </section>`;
+    </section>
+    <div class="quarantine-banner">
+      <div><strong>Отсеянный шум:</strong> 4 неподтверждённых сообщения из соцсетей изолированы и не влияют на светофор.</div>
+      <a class="link" href="#feed">Открыть ленту событий</a>
+    </div>`;
 }
 
 function orderBook(item,key) {
@@ -286,9 +301,12 @@ function orderBook(item,key) {
 }
 
 function scenarioAssumptions(key) {
-  const content=key==="A"?["Выручка растёт, расходы на финансирование стабильны.","Текущая динамика выручки и долга сохраняется.","Дорогое рефинансирование ухудшает денежный поток."]:
-    ["Условия рынка улучшаются.","Текущие условия сохраняются.","Рыночные условия ухудшаются."];
-  return `<details class="assumptions"><summary>Предпосылки сценариев</summary><dl>${series.map((item,i)=>`<div><dt>${item.name}</dt><dd>${content[i]}</dd></div>`).join("")}</dl></details>`;
+  const item=assets[key];
+  const riskRate=scenarioRate(item,2,month);
+  return `<details class="assumptions" open><summary>Факторы месячного риска (P10: ${percent(riskRate,true)})</summary><dl>
+    <div><dt>Ключевой драйвер</dt><dd>${item.notes[0]}</dd></div>
+    <div><dt>Главный риск тезиса</dt><dd>${item.notes[1]}</dd></div>
+  </dl></details>`;
 }
 
 function newsPanel(item) {
@@ -309,17 +327,16 @@ function newsPanel(item) {
 
 function assetPage(key) {
   const item=assets[key];
-  const heading=tab==="book"?orderBook(item,key):tab==="scenarios"?
-    chartFrame("Сценарии бумаги",`Учебный расчёт на ${horizon.term}`,series.map((_,i)=>scenarioRate(item,i)),"asset",item.price):
+  const heading=tab==="book"?orderBook(item,key):
     chartFrame("История цены",`Учебные данные · ${horizon.days>item.history.length-1?"доступен только 1M (21 торговый день)":horizon.term}`,item.history.slice(-(horizon.days+1)),"history");
   return `<a class="back" href="#portfolio"><span aria-hidden="true">‹</span> К портфелю</a>
     <div class="page-head asset-heading"><div class="asset-hero">${symbol(item)}<div><h1>${item.name}</h1><p class="sub">${item.kind} · ${item.ticker}</p></div></div>
-      <div class="asset-quote"><span class="metric-name">Учебная цена</span><div class="quote">${money(item.price)}</div></div>
+      <div class="asset-quote"><span class="metric-name">Текущая цена</span><div class="quote">${money(item.price)}</div></div>
     </div>
     <div class="columns asset-columns">
       <section class="card asset-data" aria-label="Данные бумаги">
         <div class="segmented asset-filters" aria-label="Вид данных">
-          ${[["history","Цена","chart"],["scenarios","Три сценария","branches"],["book","Стакан","book"]].map(([id,label,glyph])=>
+          ${[["history","Цена","chart"],["scenarios","Риск P10 и факторы","branches"],["book","Стакан","book"]].map(([id,label,glyph])=>
             `<button type="button" data-tab="${id}" aria-pressed="${id===tab}">${icon(glyph)}${label}</button>`).join("")}
         </div>${heading}
         ${tab==="scenarios"?scenarioAssumptions(key):""}
@@ -468,23 +485,19 @@ function comparePage(reduceRisk) {
       <h2 id="option-${item.id}">${item.title}</h2>
       ${item===preferred?pill("warn","Первый вариант"):item.limit?pill("bad",item.concentrationLimit&&item.lossLimit?"Достигнуты оба лимита":item.concentrationLimit?"Лимит концентрации 45%":"Лимит убытка за месяц 10%"):pill("neutral",item.id==="hold"?"Исходный вариант":"В пределах лимитов")}
       <div class="option-result">
-        <span>Портфель в базовом сценарии</span>
-        <strong>${money(item.total+baseChange)}</strong>
-        <small>${item===baseline?"Исходный вариант для сравнения":`${money(difference,true)} к исходному варианту`}</small>
+        <span>Месячный риск (P10) после действия</span>
+        <strong class="negative">${money(-item.monthLoss,true)}</strong>
+        <small>${item===baseline?"Исходный уровень риска":item.monthLoss<=baseline.monthLoss?`Снижение риска на ${money(baseline.monthLoss-item.monthLoss)}`:`Рост риска на ${money(item.monthLoss-baseline.monthLoss)}`}</small>
       </div>
       <div class="option-composition">
         <h3>Состав после действия</h3>
         <div class="composition-strip" aria-hidden="true">${composition.map(([key,,value])=>`<span class="holding-${key}" style="flex-grow:${value}"></span>`).join("")}</div>
         <ul class="composition-key">${composition.map(([key,name,value])=>`<li><i class="holding-${key}" aria-hidden="true"></i><span>${name}</span><strong>${percent(value/item.total*100)}</strong></li>`).join("")}</ul>
       </div>
-      <dl aria-label="Итоговая стоимость портфеля по сценариям и крупнейшая доля">
-        ${series.map(({name},index)=>{
-          const change=item.changes[index];
-          const tone=change<0?"negative":change>0?"positive":"";
-          return `<div class="option-scenario${index===1?" base-scenario":""}"><dt>${name}</dt><dd>${money(item.total+change)} <small class="${tone}">${money(change,true)} (${percent(change/item.total*100,true)})</small></dd>
-            <span class="scenario-track ${tone}" aria-hidden="true"><i style="--change-width:${Math.abs(change)/maxChange*50}%"></i></span></div>`;
-        }).join("")}
+      <dl aria-label="Риск, концентрация и свободные деньги">
+        <div><dt>Месячный риск P10</dt><dd class="${item.lossLimit?"negative":""}">${percent(item.monthLoss/item.total*100)} <small>лимит 10%</small></dd></div>
         <div><dt>Крупнейшая доля</dt><dd class="${item.concentrationLimit?"negative":""}">${percent(item.share)} <small>${assets[largest].name}</small></dd></div>
+        <div><dt>Свободные деньги</dt><dd>${money(item.cash)}</dd></div>
       </dl>
       <a class="button option-report-link" href="#report/${mode}/${horizon.days}/${item.id}${reduceRisk?"/risk":""}" aria-label="Подробнее: ${item.title}">Подробнее</a>
     </section>`;}).join("")}</div>
@@ -553,7 +566,193 @@ function currentRoute() {
     return {page,mode:view,days:optionId,reduceRisk:true};
   }
   if(page==="compare") return {page};
+  if(page==="assistant" || page==="lab" || page==="feed") return {page};
   return {page:"portfolio"};
+}
+
+/* --- New Screens State (Assistant, Lab, Feed) --- */
+let assistantState = {
+  query: "Снизить риск портфеля ниже 8% и переложить часть СеверТеха в защитный актив",
+  selectedId: "lqdt",
+  stressPct: -10,
+  copied: false
+};
+const assistantPresets = [
+  { id:"lqdt", title:"Перекладка 50% СеверТеха в LQDT", action:"Продажа SVTX 50% + Покупка LQDT", ticker:"LQDT", side:"Покупка", lots:15, amount:15000, riskAfter:6.8, concentration:25.0, badge:"good", badgeText:"Проходит лимиты" },
+  { id:"vctr", title:"Замена на устойчивую акцию Вектор", action:"Продажа SVTX 100% + Покупка VCTR", ticker:"VCTR", side:"Покупка", lots:136, amount:29920, riskAfter:7.9, concentration:51.9, badge:"warn", badgeText:"Превысит лимит 45%" },
+  { id:"hold", title:"Оставить портфель без изменений", action:"Без сделок", ticker:"SVTX", side:"Удержание", lots:0, amount:0, riskAfter:8.9, concentration:30.0, badge:"bad", badgeText:"Выше порога риска" }
+];
+
+let labState = {
+  hypothesis: "Покупать ликвидные акции MOEX после снижения на 5% за неделю, если по ним нет красных раскрытий на e-disclosure, и держать 21 торговую сессию.",
+  universe: "Топ-15 ликвидных акций Мосбиржи",
+  entryRule: "Просадка ≥ 5% за 5 дней + Статус ≠ Красный",
+  exitRule: "Горизонт 21 сессия или стоп −8%",
+  commission: "0,05% за сделку",
+  ret: "+18,4%",
+  drawdown: "−7,2%",
+  sharpe: "1,42",
+  trades: "24 сделки"
+};
+
+let feedState = {
+  tab: "matched",
+  rules: [
+    "Отмена или снижение дивидендов по моим акциям",
+    "Рост долга под плавающую ставку в сносках МСФО",
+    "Решения ЦБ РФ по ключевой ставке"
+  ]
+};
+const feedEvents = [
+  { id:"e1", badge:"Первоисточник", source:"e-disclosure.ru", date:"Сегодня, 11:20", title:"СеверТех: рефинансирование части долга по плавающей ставке", ticker:"SVTX", ruleIdx:1, matched:true,
+    why:"В тексте раскрытия и примечании МСФО указан переход части обязательств на плавающую ставку при падении FCF на 11%.",
+    summary:"Рост стоимости обслуживания долга напрямую влияет на цель «Сохранение капитала» и усиливает месячный риск позиции." },
+  { id:"e2", badge:"Первоисточник", source:"cbr.ru", date:"Вчера, 13:30", title:"Банк России сохранил жёсткий сигнал по ключевой ставке", ticker:"Портфель", ruleIdx:2, matched:true,
+    why:"Прямое официальное заявление ЦБ РФ по ключевой ставке — затрагивает эмитентов с плавающим долгом.",
+    summary:"Высокая ставка сохраняет привлекательность фондов денежного рынка (LQDT) и давит на закредитованные компании." },
+  { id:"e3", badge:"Деловые СМИ", source:"Интерфакс", date:"2 дня назад", title:"Вектор: свободный денежный поток вырос на 4% г/г", ticker:"VCTR", ruleIdx:0, matched:false,
+    why:"",
+    summary:"Позитивная динамика выручки (+5%) и низкая долговая нагрузка (1,2× Чистый долг / EBITDA) поддерживают дивидендный профиль." },
+  { id:"e4", badge:"Не учитывается", source:"Telegram-канал «Инсайд Рынка»", date:"Сегодня, 14:05", title:"Слух: СеверТех якобы готовит допэмиссию на 20%", ticker:"SVTX", ruleIdx:-1, matched:false, quarantine:true,
+    why:"Отсеяно в шум: анонимный канал без подтверждения на e-disclosure.ru или в деловых СМИ.",
+    summary:"Сообщение не влияет на светофор и расчёт риска P10 до появления официального раскрытия." }
+];
+
+function assistantPage() {
+  const selected = assistantPresets.find(p => p.id === assistantState.selectedId) || assistantPresets[0];
+  const basePos = 30000;
+  const stressImpact = sizes(basePos * assistantState.stressPct / 100);
+  const fee = sizes(selected.amount * 0.0005);
+  return `<div class="page-head"><div><h1>Инвестиционный помощник</h1><p class="sub">Опишите задачу обычными словами — система построит интерактивное сравнение с учётом счёта, лимитов 45% / 10% и подготовит черновик заявки.</p></div></div>
+    <section class="card prompt-card">
+      <form id="assistant-form" class="prompt-form">
+        <input id="assistant-query-input" class="prompt-input" type="text" value="${assistantState.query}" placeholder="Например: снизить риск ниже 8% через защитный актив">
+        <button type="submit" class="button">Построить сценарий</button>
+      </form>
+      <div class="prompt-chips">
+        <button type="button" class="prompt-chip" data-assistant-preset="Снизить риск портфеля ниже 8% через LQDT">Снизить риск ниже 8% через LQDT</button>
+        <button type="button" class="prompt-chip" data-assistant-preset="Заменить СеверТех на устойчивую дивидендную акцию">Заменить СеверТех на устойчивую акцию</button>
+        <button type="button" class="prompt-chip" data-assistant-preset="Проверить портфель при падении рынка на 15%">Стресс-тест падения на 15%</button>
+      </div>
+    </section>
+    <div class="assistant-grid">
+      <section class="card">
+        <div class="card-title"><h2>Сравнение вариантов под запрос</h2><span class="data-badge">Учёт лимитов 45% / 10%</span></div>
+        <div class="variant-list">
+          ${assistantPresets.map(p => `<button type="button" class="variant-card" data-assistant-variant="${p.id}" aria-pressed="${p.id === selected.id}">
+            <div class="variant-head"><strong>${p.title}</strong>${pill(p.badge, p.badgeText)}</div>
+            <div class="variant-metrics">
+              <span>Действие: <strong>${p.action}</strong></span>
+              <span>Риск портфеля: <strong>${percent(p.riskAfter)}</strong></span>
+              <span>Макс. доля: <strong>${percent(p.concentration)}</strong></span>
+            </div>
+          </button>`).join("")}
+        </div>
+      </section>
+      <div class="stack">
+        <section class="card stress-box">
+          <div class="card-title"><h2>Стресс-сценарий цены</h2><strong data-stress-label>${percent(assistantState.stressPct, true)}</strong></div>
+          <p class="sub" style="margin-top:0;font-size:13px;">Двигайте ползунок, чтобы увидеть результат по позиции СеверТех (${money(basePos)}) при изменении цены:</p>
+          <input id="assistant-stress-slider" class="stress-slider" type="range" min="-20" max="20" step="1" value="${assistantState.stressPct}">
+          <div class="variant-metrics">
+            <span>Изменение позиции: <strong class="${stressImpact >= 0 ? "positive" : "negative"}" data-stress-impact>${money(stressImpact, true)}</strong></span>
+            <span>Новая стоимость: <strong data-stress-total>${money(basePos + stressImpact)}</strong></span>
+          </div>
+        </section>
+        <section class="card draft-card">
+          <div class="card-title"><h2>Черновик заявки</h2>${pill(selected.badge, selected.badgeText)}</div>
+          <dl class="draft-rows">
+            <div><dt>Инструмент</dt><dd>${selected.ticker}</dd></div>
+            <div><dt>Направление</dt><dd>${selected.side}</dd></div>
+            <div><dt>Количество</dt><dd>${selected.lots} лотов</dd></div>
+            <div><dt>Сумма сделки</dt><dd>${money(selected.amount)}</dd></div>
+            <div><dt>Комиссия (0,05%)</dt><dd>${money(fee)}</dd></div>
+          </dl>
+          <button type="button" id="copy-draft-btn" class="button" style="width:100%;">${assistantState.copied ? "Параметры скопированы" : "Скопировать параметры для Т-Инвестиций"}</button>
+          <p class="draft-disclaimer">Только аналитический черновик (39-ФЗ). VIRA не выставляет автоматических ордеров.</p>
+        </section>
+      </div>
+    </div>`;
+}
+
+function labPage() {
+  return `<div class="page-head"><div><h1>AI-лаборатория торговых идей</h1><p class="sub">Опишите гипотезу обычными словами — система формализует правила, проверит их на истории MOEX и покажет честные ограничения.</p></div></div>
+    <section class="card prompt-card">
+      <form id="lab-form" class="prompt-form">
+        <input id="lab-hypothesis-input" class="prompt-input" type="text" value="${labState.hypothesis}">
+        <button type="submit" class="button">Проверить на истории</button>
+      </form>
+      <div class="prompt-chips">
+        <button type="button" class="prompt-chip" data-lab-preset="momentum">Импульс на просадке без красных новостей</button>
+        <button type="button" class="prompt-chip" data-lab-preset="div">Дивидендная защита перед отсечкой</button>
+      </div>
+    </section>
+    <div class="lab-grid">
+      <section class="card">
+        <h2>Формализованные правила</h2>
+        <p class="sub" style="font-size:13px;margin-top:4px;">Параметры, извлечённые из вашего описания:</p>
+        <div class="lab-rules-list">
+          <div class="lab-rule-row"><span>Вселенная бумаг</span><strong>${labState.universe}</strong></div>
+          <div class="lab-rule-row"><span>Условие входа</span><strong>${labState.entryRule}</strong></div>
+          <div class="lab-rule-row"><span>Выход / Стоп</span><strong>${labState.exitRule}</strong></div>
+          <div class="lab-rule-row"><span>Комиссия</span><strong>${labState.commission}</strong></div>
+        </div>
+        <div class="lab-limits-box">
+          <strong>Ограничения и риски стратегии:</strong>
+          <span>• На истории 2022–2024 в фазе резкого роста ставки ЦБ просадка достигала ${labState.drawdown}.</span>
+          <span>• Тест не учитывает проскальзывание на неликвидных бумагах вне топ-15 MOEX.</span>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-title"><h2>Отчёт бэктеста (MOEX, 2 года)</h2>${pill("good","Базовая проверка пройдена")}</div>
+        <div class="metrics-strip">
+          <div class="metric-tile"><span>Доходность</span><strong class="positive">${labState.ret}</strong></div>
+          <div class="metric-tile"><span>Макс. просадка</span><strong class="negative">${labState.drawdown}</strong></div>
+          <div class="metric-tile"><span>Sharpe Ratio</span><strong>${labState.sharpe}</strong></div>
+          <div class="metric-tile"><span>Сделок</span><strong>${labState.trades}</strong></div>
+        </div>
+        <svg viewBox="0 0 600 180" style="width:100%;height:auto;display:block;background:#f8f9fb;border-radius:14px;border:1px solid var(--line);" role="img" aria-label="Кривая доходности стратегии против индекса Мосбиржи">
+          <path d="M 24 148 L 90 142 L 160 128 L 230 135 L 310 108 L 390 115 L 470 86 L 576 72" fill="none" stroke="#9aa3b2" stroke-width="2" stroke-dasharray="5 4"/>
+          <path d="M 24 148 L 90 132 L 160 112 L 230 118 L 310 78 L 390 84 L 470 46 L 576 28" fill="none" stroke="#16744f" stroke-width="3" stroke-linecap="round"/>
+          <text x="30" y="24" font-size="12" fill="#16744f" font-weight="600">Стратегия (${labState.ret})</text>
+          <text x="175" y="24" font-size="12" fill="#5a6270">IMOEX (+9,1%)</text>
+        </svg>
+      </section>
+    </div>`;
+}
+
+function feedPage() {
+  const visible = feedEvents.filter(ev => {
+    if (feedState.tab === "quarantine") return Boolean(ev.quarantine);
+    if (feedState.tab === "official") return !ev.quarantine;
+    return !ev.quarantine && ev.matched;
+  });
+  return `<div class="page-head"><div><h1>Персональная лента событий</h1><p class="sub">Укажите обычными словами, за чем следить — система отфильтрует официальные раскрытия и объяснит, почему событие сработало.</p></div></div>
+    <section class="card prompt-card">
+      <form id="feed-rule-form" class="prompt-form">
+        <input id="feed-rule-input" class="prompt-input" type="text" placeholder="Добавить правило, например: Следить за новыми исками и ковенантами по моим бумагам">
+        <button type="submit" class="button">Добавить правило</button>
+      </form>
+      <div class="rules-active-list">
+        ${feedState.rules.map((r, idx) => `<span class="rule-pill"><span>${r}</span><button type="button" data-remove-rule="${idx}" aria-label="Удалить правило">×</button></span>`).join("")}
+      </div>
+    </section>
+    <div class="segmented" style="max-width:560px;margin-bottom:18px;">
+      <button type="button" data-feed-tab="matched" aria-pressed="${feedState.tab==="matched"}">Под мои правила</button>
+      <button type="button" data-feed-tab="official" aria-pressed="${feedState.tab==="official"}">Официальные источники</button>
+      <button type="button" data-feed-tab="quarantine" aria-pressed="${feedState.tab==="quarantine"}">Шум и слухи</button>
+    </div>
+    <div class="feed-list">
+      ${visible.length ? visible.map(ev => `<article class="card feed-card">
+        <div class="feed-meta">
+          <span><strong>${ev.source}</strong> · ${ev.date}</span>
+          ${pill(ev.quarantine ? "bad" : ev.badge === "Первоисточник" ? "good" : "neutral", ev.badge)}
+        </div>
+        <h3>${ev.title}</h3>
+        <p class="sub" style="margin-top:0;font-size:14px;">${ev.summary}</p>
+        ${ev.why ? `<div class="why-matched"><strong>${ev.quarantine ? "Причина фильтрации:" : "Почему соответствует вашему правилу:"}</strong> ${ev.why}</div>` : ""}
+      </article>`).join("") : `<section class="card"><p class="sub">Нет событий под текущие правила.</p></section>`}
+    </div>`;
 }
 
 function render(resetFocus=false) {
@@ -575,17 +774,18 @@ function render(resetFocus=false) {
   chart=null;
   chartObserver?.disconnect();
   document.querySelectorAll("[data-nav]").forEach(node=>{
-    if(node.dataset.nav===route.page) node.setAttribute("aria-current","page");
+    const active = node.dataset.nav===route.page || (node.dataset.nav==="portfolio" && (route.page==="asset"||route.page==="compare"||route.page==="report"));
+    if(active) node.setAttribute("aria-current","page");
     else node.removeAttribute("aria-current");
   });
-  const titles={portfolio:"Прогноз портфеля",asset:route.key?assets[route.key].name:"Карточка бумаги",compare:"Сравнение вариантов"};
+  const titles={portfolio:"Санитар портфеля",asset:route.key?assets[route.key].name:"Карточка бумаги",compare:"Сравнение вариантов",assistant:"Инвестиционный помощник",lab:"AI-лаборатория",feed:"Лента событий"};
   document.title="VIRA — "+(reportItem?.title??titles[route.page]);
-  main.innerHTML=reportItem?forecastReport(reportItem,route.reduceRisk):route.page==="asset"?assetPage(route.key):route.page==="compare"?comparePage(route.reduceRisk):overview();
+  main.innerHTML=reportItem?forecastReport(reportItem,route.reduceRisk):route.page==="asset"?assetPage(route.key):route.page==="compare"?comparePage(route.reduceRisk):route.page==="assistant"?assistantPage():route.page==="lab"?labPage():route.page==="feed"?feedPage():overview();
   if(chart) bindChart(chart);
   if(resetFocus){
     window.scrollTo(0,0);
-    main.querySelector("h1").setAttribute("tabindex","-1");
-    main.querySelector("h1").focus({preventScroll:true});
+    main.querySelector("h1")?.setAttribute("tabindex","-1");
+    main.querySelector("h1")?.focus({preventScroll:true});
   }
 }
 
@@ -955,3 +1155,118 @@ function initAuth() {
 }
 
 initAuth();
+
+/* --- Interactive handlers for Assistant, Lab, Feed, and MCP Modal --- */
+main.addEventListener("input", (e) => {
+  if (e.target && e.target.id === "assistant-stress-slider") {
+    assistantState.stressPct = Number(e.target.value);
+    const impact = sizes(30000 * assistantState.stressPct / 100);
+    const lbl = main.querySelector("[data-stress-label]");
+    const imp = main.querySelector("[data-stress-impact]");
+    const tot = main.querySelector("[data-stress-total]");
+    if (lbl) lbl.textContent = percent(assistantState.stressPct, true);
+    if (imp) {
+      imp.textContent = money(impact, true);
+      imp.className = impact >= 0 ? "positive" : "negative";
+    }
+    if (tot) tot.textContent = money(30000 + impact);
+  }
+});
+
+main.addEventListener("submit", (e) => {
+  if (e.target.id === "assistant-form") {
+    e.preventDefault();
+    const val = document.getElementById("assistant-query-input")?.value.trim();
+    if (val) assistantState.query = val;
+    if (val && val.toLowerCase().includes("вектор")) assistantState.selectedId = "vctr";
+    else if (val && val.toLowerCase().includes("оставить")) assistantState.selectedId = "hold";
+    else assistantState.selectedId = "lqdt";
+    assistantState.copied = false;
+    render();
+  } else if (e.target.id === "lab-form") {
+    e.preventDefault();
+    const val = document.getElementById("lab-hypothesis-input")?.value.trim();
+    if (val) labState.hypothesis = val;
+    render();
+  } else if (e.target.id === "feed-rule-form") {
+    e.preventDefault();
+    const input = document.getElementById("feed-rule-input");
+    const val = input?.value.trim();
+    if (val && !feedState.rules.includes(val)) {
+      feedState.rules.unshift(val);
+      render();
+    }
+  }
+});
+
+main.addEventListener("click", (e) => {
+  const presetBtn = e.target.closest("[data-assistant-preset]");
+  if (presetBtn) {
+    assistantState.query = presetBtn.dataset.assistantPreset;
+    if (assistantState.query.includes("акцию")) assistantState.selectedId = "vctr";
+    else if (assistantState.query.includes("15%")) { assistantState.stressPct = -15; assistantState.selectedId = "lqdt"; }
+    else assistantState.selectedId = "lqdt";
+    assistantState.copied = false;
+    render();
+    return;
+  }
+  const variantBtn = e.target.closest("[data-assistant-variant]");
+  if (variantBtn) {
+    assistantState.selectedId = variantBtn.dataset.assistantVariant;
+    assistantState.copied = false;
+    render();
+    return;
+  }
+  if (e.target.closest("#copy-draft-btn")) {
+    const selected = assistantPresets.find(p => p.id === assistantState.selectedId) || assistantPresets[0];
+    navigator.clipboard?.writeText(`${selected.side}: ${selected.ticker}, ${selected.lots} лотов (${money(selected.amount)})`).catch(() => {});
+    assistantState.copied = true;
+    render();
+    return;
+  }
+  const labPreset = e.target.closest("[data-lab-preset]");
+  if (labPreset) {
+    if (labPreset.dataset.labPreset === "div") {
+      labState.hypothesis = "Покупать акции с подтверждёнными дивидендами за 30 дней до отсечки при долговой нагрузке ниже 2.0x EBITDA";
+      labState.entryRule = "Дивдоходность ≥ 10% + Долг/EBITDA ≤ 2,0×";
+      labState.exitRule = "За 2 дня до отсечки или стоп −6%";
+      labState.ret = "+14,8%"; labState.drawdown = "−5,1%"; labState.sharpe = "1,65"; labState.trades = "18 сделок";
+    } else {
+      labState.hypothesis = "Покупать ликвидные акции MOEX после снижения на 5% за неделю, если по ним нет красных раскрытий на e-disclosure, и держать 21 торговую сессию.";
+      labState.entryRule = "Просадка ≥ 5% за 5 дней + Статус ≠ Красный";
+      labState.exitRule = "Горизонт 21 сессия или стоп −8%";
+      labState.ret = "+18,4%"; labState.drawdown = "−7,2%"; labState.sharpe = "1,42"; labState.trades = "24 сделки";
+    }
+    render();
+    return;
+  }
+  const feedTabBtn = e.target.closest("[data-feed-tab]");
+  if (feedTabBtn) {
+    feedState.tab = feedTabBtn.dataset.feedTab;
+    render();
+    return;
+  }
+  const removeRuleBtn = e.target.closest("[data-remove-rule]");
+  if (removeRuleBtn) {
+    feedState.rules.splice(Number(removeRuleBtn.dataset.removeRule), 1);
+    render();
+    return;
+  }
+});
+
+(function initMcpDialog() {
+  const mcpBtn = document.getElementById("mcp-connect-btn");
+  const mcpDialog = document.getElementById("mcp-dialog");
+  const mcpCancel = document.getElementById("mcp-cancel-btn");
+  const mcpForm = document.getElementById("mcp-form");
+  const mcpLabel = document.getElementById("mcp-status-label");
+  mcpBtn?.addEventListener("click", () => mcpDialog?.showModal());
+  mcpCancel?.addEventListener("click", () => mcpDialog?.close());
+  mcpForm?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const env = document.getElementById("mcp-env")?.value;
+    if (mcpLabel) mcpLabel.textContent = env === "sandbox" ? "T-Invest: Песочница" : "T-Invest: Read-Only";
+    mcpBtn?.classList.add("is-connected");
+    mcpDialog?.close();
+  });
+})();
